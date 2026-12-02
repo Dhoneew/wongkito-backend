@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-01T17:00:04.477Z","level":"info","message":"Request completed","requestId":"aee8a859-568a-43d0-9c67-98f95a44c09c","method":"GET","pathname":"/api/orders","status":200,"durationMs":58,"userId":"KSR-001"}
+{"timestamp":"2026-12-01T17:54:26.888Z","level":"info","message":"Request completed","requestId":"7c82a6d6-fa5c-461c-88bc-951ff15a946c","method":"GET","pathname":"/api/orders","status":200,"durationMs":82,"userId":"KSR-001"}
