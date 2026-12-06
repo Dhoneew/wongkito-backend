@@ -1,21 +1,21 @@
 import type { Request, Response } from 'express';
-import { query } from '../db.js';
 import { sessionOf } from '../middleware/auth.middleware.js';
-import { normalizeLoginId, roleFromLoginId } from '../utils/access.js';
-import { HttpError, readBody, requirePersonName, requireString } from '../utils/http.js';
-import { MAX_PASSWORD_LENGTH, validateNewPassword } from '../utils/password.js';
+import { validated } from '../middleware/validate.middleware.js';
+import {
+  type AccountRow,
+  clearFailedLogins,
+  findAccount,
+  recordFailedLogin,
+  toUser,
+  updateAccountName,
+  updatePasswordHash,
+} from '../models/account.model.js';
+import { revokeSessions } from '../models/session.model.js';
+import { HttpError } from '../utils/http.js';
 import { getDummyHash, hashPassword, verifyPassword } from '../utils/password-hash.js';
 import { consumeRateLimit } from '../utils/rate-limit.js';
-import {
-  ACCOUNT_COLUMNS,
-  type AccountRow,
-  createSession,
-  destroyCurrentSession,
-  findAccount,
-  getCurrentSession,
-  revokeSessions,
-  toUser,
-} from '../utils/session.js';
+import { createSession, destroyCurrentSession, getCurrentSession } from '../utils/session.js';
+import type { ChangePasswordInput, LoginInput, UpdateMeInput } from '../validators/auth.validator.js';
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_SECONDS = 60;
@@ -44,28 +44,18 @@ const attemptLogin = async (loginId: string, password: string): Promise<LoginRes
   }
 
   if (!(await verifyPassword(password, account.password_hash))) {
-    // Count the failure atomically; restart the count once a previous lockout has expired.
-    await query(
-      `UPDATE staff_accounts
-          SET failed_attempts = CASE WHEN locked_until IS NOT NULL THEN 1 ELSE failed_attempts + 1 END,
-              locked_until = CASE
-                WHEN locked_until IS NULL AND failed_attempts + 1 >= $2 THEN now() + make_interval(secs => $3)
-                ELSE NULL
-              END
-        WHERE login_id = $1`,
-      [loginId, MAX_FAILED_ATTEMPTS, LOCKOUT_SECONDS]
-    );
+    await recordFailedLogin(loginId, MAX_FAILED_ATTEMPTS, LOCKOUT_SECONDS);
     return { ok: false, reason: 'invalid' };
   }
 
   // Only reveal "inactive" after the correct password, so it can't be used to probe accounts.
   if (account.status !== 'Aktif') return { ok: false, reason: 'inactive' };
 
-  await query('UPDATE staff_accounts SET failed_attempts = 0, locked_until = NULL WHERE login_id = $1', [loginId]);
+  await clearFailedLogins(loginId);
   return { ok: true, account };
 };
 
-// POST /api/auth/login  { loginId, password, rememberMe }
+// POST /api/auth/login  { loginId, password, rememberMe } — body checked by loginBody.
 export const login = async (req: Request, res: Response) => {
   const limit = consumeRateLimit(`login:${req.ip ?? 'unknown'}`, LOGIN_IP_LIMIT, LOGIN_IP_WINDOW_MS);
   if (!limit.allowed) {
@@ -74,15 +64,7 @@ export const login = async (req: Request, res: Response) => {
     });
   }
 
-  const body = readBody(req);
-  const loginId = normalizeLoginId(requireString(body.loginId, 'ID login', { min: 1, max: 20 }));
-  const password = requireString(body.password, 'Password', { min: 1, max: MAX_PASSWORD_LENGTH, trim: false });
-  const rememberMe = body.rememberMe === true;
-
-  if (!roleFromLoginId(loginId)) {
-    throw new HttpError(400, 'Format ID login tidak dikenal. Contoh: OWN-001 atau KSR-001.');
-  }
-
+  const { loginId, password, rememberMe } = validated<LoginInput>(res);
   const result = await attemptLogin(loginId, password);
   if (!result.ok) {
     switch (result.reason) {
@@ -114,23 +96,17 @@ export const me = async (req: Request, res: Response) => {
   res.json({ user: session ? toUser(session.account) : null });
 };
 
-// PATCH /api/auth/me  { name } — update own display name.
-export const updateMe = async (req: Request, res: Response) => {
+// PATCH /api/auth/me  { name } — update own display name. Body checked by updateMeBody.
+export const updateMe = async (_req: Request, res: Response) => {
   const { account } = sessionOf(res);
-  const name = requirePersonName(readBody(req).name);
-
-  const { rows } = await query<AccountRow>(
-    `UPDATE staff_accounts SET name = $2, updated_at = now() WHERE login_id = $1
-     RETURNING ${ACCOUNT_COLUMNS.join(', ')}`,
-    [account.login_id, name]
-  );
-  if (!rows[0]) throw new HttpError(404, 'Akun tidak ditemukan.');
-  res.json({ user: toUser(rows[0]) });
+  const user = await updateAccountName(account.login_id, validated<UpdateMeInput>(res).name);
+  if (!user) throw new HttpError(404, 'Akun tidak ditemukan.');
+  res.json({ user });
 };
 
-// POST /api/auth/password  { currentPassword, newPassword }
+// POST /api/auth/password  { currentPassword, newPassword } — body checked by changePasswordBody.
 // Other devices are logged out; this one stays signed in.
-export const changePassword = async (req: Request, res: Response) => {
+export const changePassword = async (_req: Request, res: Response) => {
   const session = sessionOf(res);
   // Stops a hijacked session from brute-forcing the current password.
   const limit = consumeRateLimit(`password:${session.account.login_id}`, 10, 10 * 60 * 1000);
@@ -138,25 +114,12 @@ export const changePassword = async (req: Request, res: Response) => {
     throw new HttpError(429, `Terlalu banyak percobaan. Coba lagi dalam ${limit.retryAfterSeconds} detik.`);
   }
 
-  const body = readBody(req);
-  const currentPassword = requireString(body.currentPassword, 'Password saat ini', {
-    min: 1,
-    max: MAX_PASSWORD_LENGTH,
-    trim: false,
-  });
-  const newPassword = requireString(body.newPassword, 'Password baru', { min: 1, max: 1000, trim: false });
-
-  const invalid = validateNewPassword(newPassword);
-  if (invalid) throw new HttpError(400, invalid);
-
+  const { currentPassword, newPassword } = validated<ChangePasswordInput>(res);
   if (!(await verifyPassword(currentPassword, session.account.password_hash))) {
     throw new HttpError(400, 'Password saat ini salah.');
   }
 
-  await query('UPDATE staff_accounts SET password_hash = $2, updated_at = now() WHERE login_id = $1', [
-    session.account.login_id,
-    await hashPassword(newPassword),
-  ]);
+  await updatePasswordHash(session.account.login_id, await hashPassword(newPassword));
   await revokeSessions(session.account.login_id, session.tokenHash);
   res.status(204).end();
 };

@@ -17,6 +17,10 @@ export const getPool = (): pg.Pool => {
 export const query = <T extends pg.QueryResultRow>(text: string, params: unknown[] = []) =>
   getPool().query<T>(text, params);
 
+// Same as query(), but on the transaction's client when one is given (for model functions used both ways).
+export const queryOn = <T extends pg.QueryResultRow>(client: pg.PoolClient | undefined, text: string, params: unknown[] = []) =>
+  client ? client.query<T>(text, params) : query<T>(text, params);
+
 export const withTransaction = async <T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> => {
   const client = await getPool().connect();
   try {

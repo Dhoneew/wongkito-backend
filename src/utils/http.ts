@@ -3,8 +3,8 @@ import type { AccountStatus } from './types.js';
 import { validatePhone } from './phone.js';
 import { MAX_NAME_LENGTH, validatePersonName } from './name.js';
 
-// Thrown anywhere in a controller to answer with a specific status and an Indonesian message.
-// The error handler in server.ts turns it into { error: message }.
+// Thrown anywhere in a controller, validator or middleware to answer with a specific status and an
+// Indonesian message. The error handler (middleware/error.middleware.ts) turns it into { error: message }.
 export class HttpError extends Error {
   constructor(
     public status: number,
@@ -60,7 +60,6 @@ export const requireOneOf = <T extends string>(value: unknown, options: readonly
   throw new HttpError(400, `${label} tidak valid.`);
 };
 
-// Optional phone number: '' when left empty, otherwise digits (+ and separators allowed).
 // A person's name: letters, spaces and . ' - only (no digits), trimmed.
 export const requirePersonName = (value: unknown, label = 'Nama'): string => {
   const name = requireString(value, label, { min: 1, max: MAX_NAME_LENGTH });
@@ -69,6 +68,7 @@ export const requirePersonName = (value: unknown, label = 'Nama'): string => {
   return name;
 };
 
+// Optional phone number: '' when left empty, otherwise digits (+ and separators allowed).
 export const requirePhone = (value: unknown, label = 'Nomor telepon'): string => {
   const phone = requireString(value ?? '', label, { max: 30 });
   const invalid = validatePhone(phone);

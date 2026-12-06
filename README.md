@@ -36,14 +36,20 @@ Backend API untuk sistem manajemen Warkop Wong Kito (WKM). Service ini melayani 
 ```text
 backend-ikhsan/
 ├── src/
-│   ├── controllers/     # Logika endpoint: auth, menu, inventory, order, team,
-│   │                    # attendance, dashboard, settings, notification
-│   ├── middleware/      # requireSession, requireOwner, sessionOf
+│   ├── controllers/     # Logika endpoint (request → response, tanpa SQL): auth, menu,
+│   │                    # inventory, order, team, attendance, dashboard, settings,
+│   │                    # notification, health
+│   ├── models/          # Semua query SQL ke PostgreSQL, dipisah per tabel/fitur
+│   ├── middleware/      # Auth (requireSession, requireOwner), validasi data (validateBody,
+│   │                    # validateQuery), error handler + 404, CSRF guard, request log
+│   ├── validators/      # Aturan validasi body/query per fitur, dipakai middleware validasi
 │   ├── routes/          # Router Express per fitur
-│   ├── utils/           # db, session, password, access, HTTP, seed, logger, tipe
+│   ├── utils/           # session, password, access, HTTP, seed, logger, tipe
+│   ├── app.ts           # App Express: CORS, JSON, cookie, middleware global, route, error handler
+│   ├── routes.ts        # Daftar semua route (/ dan /api/*)
+│   ├── server.ts        # Menjalankan server (app.listen di PORT)
 │   ├── db.ts            # Pool PostgreSQL dan helper transaksi
-│   ├── initDb.ts        # Inisialisasi schema, migrasi, seed, akun Owner
-│   └── server.ts        # App Express, CORS, CSRF, logging, dan mount route
+│   └── initDb.ts        # Inisialisasi schema, migrasi, seed, akun Owner
 ├── migrations/          # DDL absensi bersifat additive
 ├── logs/                # Output logger runtime (diabaikan Git)
 ├── .env.example         # Contoh konfigurasi lingkungan
