@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { checkDatabase, status } from './controllers/health.controller.js';
+import aiAnalysisRoutes from './routes/ai-analysis.routes.js';
 import attendanceRoutes from './routes/attendance.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import dashboardRoutes from './routes/dashboard.routes.js';
@@ -25,5 +26,6 @@ router.use('/api/settings', settingsRoutes);
 router.use('/api/attendance', attendanceRoutes);
 router.use('/api/notifications', notificationRoutes);
 router.use('/api/dashboard', dashboardRoutes);
+router.use('/api/dashboard/ai-analysis', aiAnalysisRoutes);
 
 export default router;

@@ -28,6 +28,7 @@ Backend API untuk sistem manajemen Warkop Wong Kito (WKM). Service ini melayani 
 - **Team/staff**: Owner membuat, mengubah, menonaktifkan kasir, dan mereset password kasir.
 - **Attendance**: check-in/check-out kasir, daftar absensi dengan pagination server-side dan filter, ringkasan rekap, koreksi Owner, dan riwayat koreksi/audit trail.
 - **Dashboard & ringkasan**: penjualan hari ini, per jam, 7 hari terakhir, dan menu terlaris. Belum ada endpoint laporan terpisah.
+- **Analisis AI (Owner)**: tren penjualan 7 hari terakhir yang sudah selesai, menu terlaris, perkiraan kebutuhan porsi menu 3 hari ke depan, dan saran pembelian bahan baku. Dihitung langsung dari data pesanan dan stok, tanpa layanan AI eksternal.
 - **Settings**: pengaturan toko untuk nota/POS dan endpoint publik berisi informasi toko minimum.
 - **Notifications**: notifikasi dihitung dari data stok, menu, dan pesanan yang ada saat request diterima.
 
@@ -37,9 +38,10 @@ Backend API untuk sistem manajemen Warkop Wong Kito (WKM). Service ini melayani 
 backend-ikhsan/
 ├── src/
 │   ├── controllers/     # Logika endpoint (request → response, tanpa SQL): auth, menu,
-│   │                    # inventory, order, team, attendance, dashboard, settings,
-│   │                    # notification, health
+│   │                    # inventory, order, team, attendance, dashboard, ai-analysis,
+│   │                    # settings, notification, health
 │   ├── models/          # Semua query SQL ke PostgreSQL, dipisah per tabel/fitur
+│   ├── services/        # Perhitungan analisis AI (penjualan & stok) di atas data dari models
 │   ├── middleware/      # Auth (requireSession, requireOwner), validasi data (validateBody,
 │   │                    # validateQuery), error handler + 404, CSRF guard, request log
 │   ├── validators/      # Aturan validasi body/query per fitur, dipakai middleware validasi
@@ -277,6 +279,7 @@ Ringkasan dihitung dari **seluruh data hasil filter**, bukan dari 10 data halama
 | Method | Endpoint | Akses | Catatan |
 | --- | --- | --- | --- |
 | `GET` | `/api/dashboard/summary` | Login | Ringkasan penjualan harian, per jam, 7 hari, dan menu terlaris |
+| `POST` | `/api/dashboard/ai-analysis` | Owner | Analisis 7 hari terakhir yang sudah selesai (hari ini tidak dihitung): ringkasan, tren penjualan, menu terlaris, perkiraan porsi 3 hari, dan saran pembelian bahan baku. Hanya membaca data |
 
 ### Settings
 
