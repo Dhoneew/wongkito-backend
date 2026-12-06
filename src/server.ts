@@ -1,5 +1,3 @@
-<<<<<<< Updated upstream
-=======
 import { randomUUID } from 'node:crypto';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -17,83 +15,57 @@ import settingsRoutes from './routes/settings.routes.js';
 import teamRoutes from './routes/team.routes.js';
 import { HttpError } from './utils/http.js';
 import { logError, logInfo, logWarn } from './utils/logger.js';
->>>>>>> Stashed changes
 
-import express from "express";
-import cors from "cors";
-import dotenv from "dotenv";
-import { testConnection } from "./db.js";
-import authRoutes from "./routes/auth.routes.js";
-import {
-  authenticateToken,
-  authorizeRoles,
-  type AuthRequest,
-} from "./middleware/auth.middleware.js";
-
-dotenv.config();
+const PORT = Number(process.env.PORT || 4000);
+const FRONTEND_URLS = (process.env.FRONTEND_URL || 'http://localhost:3000')
+  .split(',')
+  .map((url) => url.trim())
+  .filter(Boolean);
 
 const app = express();
-const PORT = Number(process.env.PORT || 5000);
 
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by');
+// The frontend (Next.js) forwards /api/* from the same machine; trust it for the client IP (rate limit).
+app.set('trust proxy', 'loopback');
 
-// Memeriksa identitas pengguna dari token
-app.get(
-  "/api/auth/me",
-  authenticateToken,
-  (req: AuthRequest, res) => {
-    res.json({
-      success: true,
-      message: "Token valid.",
-      user: req.user,
-    });
-  }
-);
+app.use(cors({ origin: FRONTEND_URLS, credentials: true }));
+app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
 
-// Endpoint pengujian khusus superadmin (owner)
-app.get(
-  "/api/owner/test",
-  authenticateToken,
-  authorizeRoles("superadmin"),
-  (_req, res) => {
-    res.json({
-      success: true,
-      message: "Akses owner berhasil.",
-    });
-  }
-);
+// Request ID + one structured log line per API request (see docs/LOGGING.md).
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  const requestId = randomUUID();
+  const startTime = Date.now();
+  res.setHeader('X-Request-Id', requestId);
+  res.setHeader('Cache-Control', 'no-store');
 
-// Route autentikasi
-app.use("/api/auth", authRoutes);
-
-// Memeriksa backend
-app.get("/", (_req, res) => {
-  res.json({
-    success: true,
-    message: "Backend WKM berhasil berjalan!",
+  res.on('finish', () => {
+    const meta = {
+      requestId,
+      method: req.method,
+      pathname: req.originalUrl.split('?')[0],
+      status: res.statusCode,
+      durationMs: Date.now() - startTime,
+      userId: res.locals.session?.account.login_id ?? null,
+    };
+    if (res.statusCode >= 500) logError('Unexpected server error', { ...meta, errorCode: res.locals.errorCode, errorName: res.locals.errorName });
+    else if (res.statusCode >= 400) logWarn('HTTP error', { ...meta, errorCode: `HTTP_${res.statusCode}`, errorName: 'HttpError' });
+    else logInfo('Request completed', meta);
   });
+  next();
 });
 
-// Memeriksa koneksi database
-app.get("/api/health/db", async (_req, res) => {
+// CSRF defence on top of SameSite=Lax cookies: browsers always send Origin on cross-site writes.
+app.use('/api', (req: Request, _res: Response, next: NextFunction) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  const origin = req.get('origin');
+  if (!origin || FRONTEND_URLS.includes(origin)) return next();
   try {
-    await testConnection();
-
-    res.json({
-      success: true,
-      message: "Koneksi database WKM berhasil!",
-    });
-  } catch (error) {
-    console.error("Koneksi database gagal:", error);
-
-    res.status(500).json({
-      success: false,
-      message: "Koneksi database gagal. Periksa konfigurasi .env.",
-    });
+    const host = req.get('x-forwarded-host') ?? req.get('host');
+    if (new URL(origin).host === host) return next();
+  } catch {
+    // Malformed Origin header → rejected below.
   }
-<<<<<<< Updated upstream
-=======
   next(new HttpError(403, 'Permintaan ditolak.'));
 });
 
@@ -155,7 +127,6 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.locals.errorCode = 'INTERNAL_ERROR';
   console.error(err);
   res.status(500).json({ error: 'Terjadi kesalahan di server. Coba lagi.' });
->>>>>>> Stashed changes
 });
 
 app.listen(PORT, () => {
