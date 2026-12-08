@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import { HttpError, requireNumber, requireOneOf, requireString } from '../utils/http.js';
 import type { OrderStatus, OrderType, PaymentMethod } from '../utils/types.js';
 
@@ -54,3 +55,16 @@ export interface OrderStatusInput {
 export const orderStatusBody = (body: Record<string, unknown>): OrderStatusInput => ({
   status: requireOneOf(body.status, ORDER_STATUSES, 'Status pesanan'),
 });
+
+export interface OrderHistoryQuery {
+  search: string;
+  page: number;
+}
+
+// GET /api/orders/history?page=1&q=...  Never rejects: the search is cut to 100 characters and a page that
+// isn't a number becomes 1 (the controller then keeps the page within the real number of pages).
+export const orderHistoryQuery = (query: Request['query']): OrderHistoryQuery => {
+  const search = typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '';
+  const requestedPage = Number.parseInt(typeof query.page === 'string' ? query.page : '1', 10);
+  return { search, page: Number.isFinite(requestedPage) ? requestedPage : 1 };
+};

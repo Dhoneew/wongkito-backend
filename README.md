@@ -20,15 +20,15 @@ Backend API untuk sistem manajemen Warkop Wong Kito (WKM). Service ini melayani 
 
 ## Fitur yang tersedia
 
-- **Authentication & session**: login/logout, profil akun, ganti password, sesi tersimpan di database dan dapat dicabut.
+- **Authentication & session**: login/logout, profil akun, foto profil, ganti password, sesi tersimpan di database dan dapat dicabut.
 - **Role-based access control**: role diturunkan dari prefix login ID (`OWN-` = Owner/`superadmin`, `KSR-` = Kasir), bukan dipilih saat login.
 - **Menu management**: Owner mengelola menu; kasir hanya melihat menu yang tersedia.
 - **Stock/inventory**: Owner mengelola stok bahan baku; staf login dapat melihatnya.
-- **Orders/POS**: checkout menghitung harga, pajak, dan kembalian di server serta mengurangi stok menu dalam transaksi; status pesanan dapat diubah, pembatalan hanya oleh Owner.
+- **Orders/POS**: checkout menghitung harga, pajak, dan kembalian di server serta mengurangi stok menu dalam transaksi; status pesanan dapat diubah, pembatalan hanya oleh Owner. Halaman Riwayat memakai pencarian dan pagination di server atas seluruh pesanan yang sudah selesai/dibatalkan.
 - **Team/staff**: Owner membuat, mengubah, menonaktifkan kasir, dan mereset password kasir.
 - **Attendance**: check-in/check-out kasir, daftar absensi dengan pagination server-side dan filter, ringkasan rekap, koreksi Owner, dan riwayat koreksi/audit trail.
 - **Dashboard & ringkasan**: penjualan hari ini, per jam, 7 hari terakhir, dan menu terlaris. Belum ada endpoint laporan terpisah.
-- **Analisis AI (Owner)**: tren penjualan 7 hari terakhir yang sudah selesai, menu terlaris, perkiraan kebutuhan porsi menu 3 hari ke depan, dan saran pembelian bahan baku. Dihitung langsung dari data pesanan dan stok, tanpa layanan AI eksternal.
+- **Analisis AI (Owner)**: tren penjualan 7 hari terakhir yang sudah selesai, menu terlaris, perkiraan kebutuhan porsi menu 3 hari ke depan, saran pembelian bahan baku, dan prediksi permintaan 7 hari ke depan dari riwayat sampai 90 hari (pola hari dalam seminggu + exponential smoothing, diuji backtest terhadap rata-rata 7 hari). Dihitung langsung dari data pesanan dan stok, tanpa layanan AI eksternal. Catatan pengerjaannya ada di `CHANGELOG_wongkito-ai.md`.
 - **Settings**: pengaturan toko untuk nota/POS dan endpoint publik berisi informasi toko minimum.
 - **Notifications**: notifikasi dihitung dari data stok, menu, dan pesanan yang ada saat request diterima.
 
@@ -41,18 +41,21 @@ backend-ikhsan/
 │   │                    # inventory, order, team, attendance, dashboard, ai-analysis,
 │   │                    # settings, notification, health
 │   ├── models/          # Semua query SQL ke PostgreSQL, dipisah per tabel/fitur
-│   ├── services/        # Perhitungan analisis AI (penjualan & stok) di atas data dari models
+│   ├── services/        # Perhitungan analisis AI (penjualan, stok, prediksi permintaan) di atas data dari models
 │   ├── middleware/      # Auth (requireSession, requireOwner), validasi data (validateBody,
 │   │                    # validateQuery), error handler + 404, CSRF guard, request log
 │   ├── validators/      # Aturan validasi body/query per fitur, dipakai middleware validasi
 │   ├── routes/          # Router Express per fitur
-│   ├── utils/           # session, password, access, HTTP, seed, logger, tipe
+│   ├── utils/           # session, password, access, HTTP, seed, logger, tipe, foto profil,
+│   │                    # model prediksi permintaan (forecast-model)
 │   ├── app.ts           # App Express: CORS, JSON, cookie, middleware global, route, error handler
 │   ├── routes.ts        # Daftar semua route (/ dan /api/*)
 │   ├── server.ts        # Menjalankan server (app.listen di PORT)
 │   ├── db.ts            # Pool PostgreSQL dan helper transaksi
-│   └── initDb.ts        # Inisialisasi schema, migrasi, seed, akun Owner
+│   ├── initDb.ts        # Inisialisasi schema, migrasi, seed, akun Owner
+│   └── seedOrderHistory.ts # Riwayat pesanan simulasi (SIM-) untuk analisis & prediksi
 ├── migrations/          # DDL absensi bersifat additive
+├── CHANGELOG_wongkito-ai.md # Catatan pengerjaan fitur AI
 ├── logs/                # Output logger runtime (diabaikan Git)
 ├── .env.example         # Contoh konfigurasi lingkungan
 ├── package.json
@@ -147,6 +150,8 @@ Migration absensi bersifat **additive dan idempotent**: hanya membuat tabel `att
 | `npm run dev` | Menjalankan server dengan `tsx watch` dan memuat `.env` jika ada |
 | `npm run start` | Menjalankan server tanpa watch |
 | `npm run init-db` | Menerapkan schema, migrasi, seed awal, dan memastikan akun Owner |
+| `npm run seed-orders` | Mengisi riwayat pesanan simulasi (nomor `SIM-`, default 56 hari sampai kemarin; `-- --days=84`, `-- --seed=7`). Hanya untuk database lokal; stok tidak diubah |
+| `npm run seed-orders:clear` | Menghapus semua pesanan simulasi `SIM-` |
 | `npm run reset-owner` | Mereset password Owner dan mencabut sesi Owner |
 | `npm run typecheck` | Menjalankan `tsc --noEmit` |
 | `npm run test:logger` | Menguji helper logger dengan direktori sementara |
@@ -163,6 +168,7 @@ Base URL lokal adalah `http://localhost:4000`. Frontend memanggil endpoint denga
 | `POST` | `/api/auth/logout` | Publik, cookie opsional | Menghapus sesi dan cookie; `204` |
 | `GET` | `/api/auth/me` | Publik, cookie opsional | Mengembalikan `{ user }` atau `{ user: null }` |
 | `PATCH` | `/api/auth/me` | Login | Mengubah nama akun sendiri |
+| `PATCH` | `/api/auth/me/avatar` | Login | `{ avatar: "data:image/...;base64,..." }` atau `{ avatar: null }`. Hanya JPEG/PNG/WebP yang isinya cocok, maks 120 KB; disimpan di `staff_accounts.avatar_url` |
 | `POST` | `/api/auth/password` | Login | Mengubah password; sesi lain dicabut |
 
 ### Menu
@@ -187,6 +193,7 @@ Base URL lokal adalah `http://localhost:4000`. Frontend memanggil endpoint denga
 | Method | Endpoint | Akses | Catatan |
 | --- | --- | --- | --- |
 | `GET` | `/api/orders` | Login | 500 pesanan terakhir |
+| `GET` | `/api/orders/history?page=&q=` | Login | Halaman Riwayat: pesanan `completed`/`cancelled`, 5 per halaman, cari nomor pesanan/nama pelanggan; ikut mengirim total pesanan, jumlah selesai, dan omzet sesuai pencarian |
 | `POST` | `/api/orders` | Login | Checkout POS; harga/pajak/kembalian dihitung server |
 | `PATCH` | `/api/orders/:id` | Login | Ubah status; `cancelled` hanya Owner |
 
@@ -279,7 +286,7 @@ Ringkasan dihitung dari **seluruh data hasil filter**, bukan dari 10 data halama
 | Method | Endpoint | Akses | Catatan |
 | --- | --- | --- | --- |
 | `GET` | `/api/dashboard/summary` | Login | Ringkasan penjualan harian, per jam, 7 hari, dan menu terlaris |
-| `POST` | `/api/dashboard/ai-analysis` | Owner | Analisis 7 hari terakhir yang sudah selesai (hari ini tidak dihitung): ringkasan, tren penjualan, menu terlaris, perkiraan porsi 3 hari, dan saran pembelian bahan baku. Hanya membaca data |
+| `POST` | `/api/dashboard/ai-analysis` | Owner | Analisis 7 hari terakhir yang sudah selesai (hari ini tidak dihitung): ringkasan, tren penjualan, menu terlaris, perkiraan porsi 3 hari, saran pembelian bahan baku, dan `forecast` (prediksi permintaan 7 hari ke depan beserta uji akurasinya; `null` kalau perhitungannya gagal). Hanya membaca data |
 
 ### Settings
 

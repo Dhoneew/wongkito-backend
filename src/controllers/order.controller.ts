@@ -5,17 +5,19 @@ import { isOwner, sessionOf } from '../middleware/auth.middleware.js';
 import { validated } from '../middleware/validate.middleware.js';
 import { findMenuAvailability, returnMenuPortions, takeMenuPortions } from '../models/menu.model.js';
 import {
+  findOrderHistoryPage,
   findRecentOrders,
   insertOrder,
   lockOrder,
   lockOrderNumbers,
   nextOrderNumber,
   setOrderStatus,
+  summarizeOrderHistory,
 } from '../models/order.model.js';
 import { findStoreSettings } from '../models/settings.model.js';
 import { HttpError, param } from '../utils/http.js';
 import type { CartItem, MenuItem, OrderStatus } from '../utils/types.js';
-import type { NewOrderInput, OrderStatusInput } from '../validators/order.validator.js';
+import type { NewOrderInput, OrderHistoryQuery, OrderStatusInput } from '../validators/order.validator.js';
 
 const FINAL_STATUSES: readonly OrderStatus[] = ['completed', 'cancelled'];
 
@@ -36,6 +38,31 @@ const reserveMenuItem = async (client: pg.PoolClient, menuItemId: string, quanti
 // GET /api/orders
 export const listOrders = async (_req: Request, res: Response) => {
   res.json({ orders: await findRecentOrders(ORDER_LIST_LIMIT) });
+};
+
+const HISTORY_PAGE_SIZE = 5;
+
+// GET /api/orders/history?page=1&q=...  — the Riwayat page. Finished (completed / cancelled) orders,
+// paged and searched in SQL, so it covers the whole table instead of only the latest ORDER_LIST_LIMIT.
+// The summary figures (count + revenue of completed orders) follow the same search filter.
+// Query checked by orderHistoryQuery.
+export const listOrderHistory = async (_req: Request, res: Response) => {
+  const { search, page: requestedPage } = validated<OrderHistoryQuery>(res);
+
+  const summary = await summarizeOrderHistory(search);
+  const totalPages = Math.max(1, Math.ceil(summary.totalCount / HISTORY_PAGE_SIZE));
+  const page = Math.min(Math.max(requestedPage, 1), totalPages);
+  const orders = await findOrderHistoryPage(search, HISTORY_PAGE_SIZE, (page - 1) * HISTORY_PAGE_SIZE);
+
+  res.json({
+    orders,
+    page,
+    pageSize: HISTORY_PAGE_SIZE,
+    totalPages,
+    totalCount: summary.totalCount,
+    completedCount: summary.completedCount,
+    completedRevenue: summary.completedRevenue,
+  });
 };
 
 // POST /api/orders — checkout from the POS. Body checked by newOrderBody. Prices, tax and change are

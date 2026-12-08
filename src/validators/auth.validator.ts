@@ -1,4 +1,5 @@
 import { normalizeLoginId, roleFromLoginId } from '../utils/access.js';
+import { validateAvatarDataUrl } from '../utils/avatar.js';
 import { HttpError, requirePersonName, requireString } from '../utils/http.js';
 import { MAX_PASSWORD_LENGTH, validateNewPassword } from '../utils/password.js';
 
@@ -28,6 +29,20 @@ export interface UpdateMeInput {
 export const updateMeBody = (body: Record<string, unknown>): UpdateMeInput => ({
   name: requirePersonName(body.name),
 });
+
+export interface UpdateAvatarInput {
+  avatar: string | null;
+}
+
+// PATCH /api/auth/me/avatar  { avatar: "data:image/jpeg;base64,..." | null }: null removes the photo.
+export const updateAvatarBody = (body: Record<string, unknown>): UpdateAvatarInput => {
+  const raw = body.avatar;
+  if (raw === null) return { avatar: null };
+  if (typeof raw !== 'string') throw new HttpError(400, 'Foto profil tidak valid.');
+  const problem = validateAvatarDataUrl(raw);
+  if (problem) throw new HttpError(400, problem);
+  return { avatar: raw };
+};
 
 export interface ChangePasswordInput {
   currentPassword: string;

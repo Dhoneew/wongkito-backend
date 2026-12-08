@@ -55,6 +55,45 @@ export const findRecentOrders = async (limit: number): Promise<Order[]> => {
   return rows.map(toOrder);
 };
 
+// --- History (the Riwayat page) ---
+
+// Finished orders whose number or customer name contains the search ($1, an ILIKE pattern).
+const HISTORY_WHERE = `status IN ('completed', 'cancelled') AND (order_number ILIKE $1 OR customer_name ILIKE $1)`;
+
+// Escapes LIKE wildcards so a typed "%" or "_" is searched literally.
+const historyPattern = (search: string): string => `%${search.replace(/[\\%_]/g, '\\$&')}%`;
+
+export interface OrderHistorySummary {
+  totalCount: number;
+  completedCount: number;
+  completedRevenue: number;
+}
+
+// How many finished orders match the search, and the count and revenue of the completed ones among them.
+export const summarizeOrderHistory = async (search: string): Promise<OrderHistorySummary> => {
+  const { rows } = await query<{ total_count: string; completed_count: string; completed_revenue: string }>(
+    `SELECT count(*) AS total_count,
+            count(*) FILTER (WHERE status = 'completed') AS completed_count,
+            COALESCE(sum(total) FILTER (WHERE status = 'completed'), 0) AS completed_revenue
+       FROM orders WHERE ${HISTORY_WHERE}`,
+    [historyPattern(search)]
+  );
+  return {
+    totalCount: Number(rows[0]?.total_count ?? 0),
+    completedCount: Number(rows[0]?.completed_count ?? 0),
+    completedRevenue: Number(rows[0]?.completed_revenue ?? 0),
+  };
+};
+
+// One page of the matching finished orders, newest first.
+export const findOrderHistoryPage = async (search: string, limit: number, offset: number): Promise<Order[]> => {
+  const { rows } = await query<OrderRow>(
+    `SELECT ${COLUMNS} FROM orders WHERE ${HISTORY_WHERE} ORDER BY created_at DESC, id LIMIT $2 OFFSET $3`,
+    [historyPattern(search), limit, offset]
+  );
+  return rows.map(toOrder);
+};
+
 // --- Checkout (one transaction) ---
 
 // Serialises order-number generation so two tills can't get the same number (held until COMMIT).

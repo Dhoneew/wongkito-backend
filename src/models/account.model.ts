@@ -91,6 +91,16 @@ export const updateAccountName = async (loginId: string, name: string): Promise<
   return rows[0] ? toUser(rows[0]) : null;
 };
 
+// Own profile photo: a data URL already checked by updateAvatarBody, or null to remove it.
+export const updateAccountAvatar = async (loginId: string, avatar: string | null): Promise<User | null> => {
+  const { rows } = await query<AccountRow>(
+    `UPDATE staff_accounts SET avatar_url = $2, updated_at = now() WHERE login_id = $1
+     RETURNING ${ACCOUNT_COLUMNS.join(', ')}`,
+    [loginId, avatar]
+  );
+  return rows[0] ? toUser(rows[0]) : null;
+};
+
 export const updatePasswordHash = async (loginId: string, passwordHash: string): Promise<void> => {
   await query('UPDATE staff_accounts SET password_hash = $2, updated_at = now() WHERE login_id = $1', [
     loginId,

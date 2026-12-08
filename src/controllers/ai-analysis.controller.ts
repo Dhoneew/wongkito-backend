@@ -1,16 +1,22 @@
 import type { Request, Response } from 'express';
 import { getSalesAnalytics } from '../services/sales-analytics.service.js';
 import { getStockAnalytics } from '../services/stock-analytics.service.js';
+import { getDemandForecast } from '../services/demand-forecast.service.js';
 
 /**
  * POST /api/dashboard/ai-analysis — dashboard AI analysis payload (route access is restricted to Owner).
- * Combines deterministic analytics only; no external AI provider is called here.
+ * Combines deterministic analytics and a local statistical forecast only; no external AI provider is called here.
  * This controller reads data and never changes orders, menu stock, or raw-material stock.
  */
 export const getAiAnalysis = async (_req: Request, res: Response): Promise<void> => {
-  const [sales, stock] = await Promise.all([
+  const [sales, stock, forecast] = await Promise.all([
     getSalesAnalytics(),
     getStockAnalytics(),
+    // The forecast is additive: if it fails, the existing panel data is still returned.
+    getDemandForecast().catch((error: unknown) => {
+      console.error('[ai-analysis] demand forecast failed', error);
+      return null;
+    }),
   ]);
 
   res.json({
@@ -29,5 +35,6 @@ export const getAiAnalysis = async (_req: Request, res: Response): Promise<void>
     menuStock: stock.menuStock,
     rawMaterialStock: stock.rawMaterialStock,
     procurement: stock.procurement,
+    forecast,
   });
 };

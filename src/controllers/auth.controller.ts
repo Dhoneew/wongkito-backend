@@ -7,6 +7,7 @@ import {
   findAccount,
   recordFailedLogin,
   toUser,
+  updateAccountAvatar,
   updateAccountName,
   updatePasswordHash,
 } from '../models/account.model.js';
@@ -15,7 +16,12 @@ import { HttpError } from '../utils/http.js';
 import { getDummyHash, hashPassword, verifyPassword } from '../utils/password-hash.js';
 import { consumeRateLimit } from '../utils/rate-limit.js';
 import { createSession, destroyCurrentSession, getCurrentSession } from '../utils/session.js';
-import type { ChangePasswordInput, LoginInput, UpdateMeInput } from '../validators/auth.validator.js';
+import type {
+  ChangePasswordInput,
+  LoginInput,
+  UpdateAvatarInput,
+  UpdateMeInput,
+} from '../validators/auth.validator.js';
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_SECONDS = 60;
@@ -100,6 +106,15 @@ export const me = async (req: Request, res: Response) => {
 export const updateMe = async (_req: Request, res: Response) => {
   const { account } = sessionOf(res);
   const user = await updateAccountName(account.login_id, validated<UpdateMeInput>(res).name);
+  if (!user) throw new HttpError(404, 'Akun tidak ditemukan.');
+  res.json({ user });
+};
+
+// PATCH /api/auth/me/avatar  { avatar: "data:image/jpeg;base64,..." | null } — set or remove own profile photo.
+// Body checked by updateAvatarBody.
+export const updateMyAvatar = async (_req: Request, res: Response) => {
+  const { account } = sessionOf(res);
+  const user = await updateAccountAvatar(account.login_id, validated<UpdateAvatarInput>(res).avatar);
   if (!user) throw new HttpError(404, 'Akun tidak ditemukan.');
   res.json({ user });
 };

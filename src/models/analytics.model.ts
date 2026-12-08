@@ -218,3 +218,116 @@ export const findMenuDemand = async (days: number): Promise<{ periodTransactionC
     })),
   };
 };
+
+// --- Demand forecast (services/demand-forecast.service.ts) ---
+
+export interface ForecastHistoryDay {
+  // Today's Jakarta date, the same on every row.
+  today: string;
+  date: string;
+  quantitySold: number;
+  orders: number;
+  // Orders of that day whose number starts with the simulated prefix (seedOrderHistory.ts).
+  simOrders: number;
+}
+
+// One row per day for the last `days` completed days, oldest first; a day without sales is all zeros.
+export const findForecastHistory = async (days: number, simulatedPrefix: string): Promise<ForecastHistoryDay[]> => {
+  const { rows } = await query<{
+    today: string;
+    date: string;
+    quantity_sold: NumericValue;
+    orders: number;
+    sim_orders: number;
+  }>(
+    `WITH bounds AS (
+       SELECT (now() AT TIME ZONE '${TIME_ZONE}')::date AS today
+     ),
+     calendar AS (
+       SELECT (bounds.today - offsets.day_offset)::date AS sale_date
+       FROM bounds
+       CROSS JOIN generate_series($1::integer, 1, -1) AS offsets(day_offset)
+     ),
+     eligible_orders AS (
+       SELECT
+         o.items,
+         o.order_number,
+         (o.created_at AT TIME ZONE '${TIME_ZONE}')::date AS sale_date
+       FROM orders AS o
+       CROSS JOIN bounds
+       WHERE o.payment_status = 'paid'
+         AND o.status <> 'cancelled'
+         AND o.created_at >= ((bounds.today - $1::integer)::timestamp AT TIME ZONE '${TIME_ZONE}')
+         AND o.created_at <  (bounds.today::timestamp AT TIME ZONE '${TIME_ZONE}')
+     ),
+     daily AS (
+       SELECT
+         e.sale_date,
+         COUNT(*)::int AS orders,
+         COUNT(*) FILTER (WHERE e.order_number LIKE $2)::int AS sim_orders,
+         COALESCE(SUM((
+           SELECT COALESCE(SUM((line.value->>'quantity')::numeric), 0)
+           FROM jsonb_array_elements(e.items) AS line(value)
+         )), 0)::numeric AS quantity_sold
+       FROM eligible_orders AS e
+       GROUP BY e.sale_date
+     )
+     SELECT
+       to_char(bounds.today, 'YYYY-MM-DD') AS today,
+       to_char(calendar.sale_date, 'YYYY-MM-DD') AS date,
+       COALESCE(daily.quantity_sold, 0)::numeric AS quantity_sold,
+       COALESCE(daily.orders, 0)::int AS orders,
+       COALESCE(daily.sim_orders, 0)::int AS sim_orders
+     FROM bounds
+     CROSS JOIN calendar
+     LEFT JOIN daily ON daily.sale_date = calendar.sale_date
+     ORDER BY calendar.sale_date ASC`,
+    [days, `${simulatedPrefix}%`]
+  );
+  return rows.map((row) => ({
+    today: row.today,
+    date: row.date,
+    quantitySold: toNumber(row.quantity_sold),
+    orders: row.orders,
+    simOrders: row.sim_orders,
+  }));
+};
+
+export interface MenuSales {
+  menuId: string | null;
+  quantitySold: number;
+}
+
+// Portions sold per menu id (from the copies stored in the orders) from Jakarta date `start` up to, but not
+// including, `end`.
+export const findMenuSalesBetween = async (start: string, end: string): Promise<MenuSales[]> => {
+  const { rows } = await query<{ menu_id: string | null; quantity_sold: NumericValue }>(
+    `SELECT
+       line.value->'menuItem'->>'id' AS menu_id,
+       SUM((line.value->>'quantity')::numeric)::numeric AS quantity_sold
+     FROM orders AS o
+     CROSS JOIN LATERAL jsonb_array_elements(o.items) AS line(value)
+     WHERE o.payment_status = 'paid'
+       AND o.status <> 'cancelled'
+       AND o.created_at >= ($1::date::timestamp AT TIME ZONE '${TIME_ZONE}')
+       AND o.created_at <  ($2::date::timestamp AT TIME ZONE '${TIME_ZONE}')
+     GROUP BY 1`,
+    [start, end]
+  );
+  return rows.map((row) => ({ menuId: row.menu_id, quantitySold: toNumber(row.quantity_sold) }));
+};
+
+export interface ForecastMenu {
+  id: string;
+  name: string;
+  stock: number;
+  isAvailable: boolean;
+}
+
+// Every menu item by name.
+export const findForecastMenus = async (): Promise<ForecastMenu[]> => {
+  const { rows } = await query<{ id: string; name: string; stock: number; is_available: boolean }>(
+    `SELECT id, name, stock, is_available FROM menu_items ORDER BY name ASC`
+  );
+  return rows.map((row) => ({ id: row.id, name: row.name, stock: row.stock, isAvailable: row.is_available }));
+};
